@@ -1,0 +1,168 @@
+import asyncio
+import aiosqlite
+from aiogram import Bot, Dispatcher, types
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
+from aiogram.filters import CommandStart
+
+TOKEN = "8853629757:AAHwq3zsRcIMgYDV-yq8R14XXturYnbzz6o"
+CHANNEL = "@OGESLIVOT"
+PAY_TOKEN = "381764678:TEST:28945"
+
+bot = Bot(token=TOKEN)
+dp = Dispatcher()
+
+
+# ---------- БАЗА ----------
+async def init_db():
+    async with aiosqlite.connect("db.sqlite") as db:
+        await db.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY,
+            referrer INTEGER,
+            balance INTEGER DEFAULT 0
+        )
+        """)
+        await db.commit()
+
+
+# ---------- КНОПКИ ----------
+def main_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💸 Купить ответы", callback_data="buy")]
+    ])
+
+
+def subscribe_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📢 Подписаться", url=f"https://t.me/{CHANNEL[1:]}")],
+        [InlineKeyboardButton(text="✅ Проверить", callback_data="check_sub")]
+    ])
+
+
+def subjects_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📘 Математика", callback_data="math")],
+        [InlineKeyboardButton(text="📕 Русский язык", callback_data="rus")],
+        [InlineKeyboardButton(text="🌍 География", callback_data="geo")],
+        [InlineKeyboardButton(text="💻 Информатика", callback_data="info")],
+        [InlineKeyboardButton(text="🧪 Химия", callback_data="chem")],
+        [InlineKeyboardButton(text="👥 Обществознание", callback_data="soc")],
+        [InlineKeyboardButton(text="🧬 Биология", callback_data="bio")],
+        [InlineKeyboardButton(text="⚡ Физика", callback_data="phys")],
+        [InlineKeyboardButton(text="💣 Премиум (мат+рус) -10%", callback_data="premium")]
+    ])
+
+
+# ---------- СТИКЕР ----------
+STICKER_ID = "CAACAgIAAxkBAAEB..."  # вставь любой стикер
+
+
+# ---------- СТАРТ ----------
+@dp.message(CommandStart())
+async def start(message: types.Message):
+    ref = message.text.split(" ")
+    ref_id = int(ref[1]) if len(ref) > 1 else None
+
+    async with aiosqlite.connect("db.sqlite") as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO users(user_id, referrer) VALUES(?, ?)",
+            (message.from_user.id, ref_id)
+        )
+        await db.commit()
+
+    await message.answer("🔥 Добро пожаловать!", reply_markup=main_menu())
+
+
+# ---------- КУПИТЬ ----------
+@dp.callback_query(lambda c: c.data == "buy")
+async def buy(callback: types.CallbackQuery):
+    await callback.message.edit_text(
+        "❗ Подпишись на канал и узнай источник ответов",
+        reply_markup=subscribe_menu()
+    )
+
+
+# ---------- ПРОВЕРКА ----------
+@dp.callback_query(lambda c: c.data == "check_sub")
+async def check_sub(callback: types.CallbackQuery):
+    member = await bot.get_chat_member(CHANNEL, callback.from_user.id)
+
+    if member.status in ["member", "administrator", "creator"]:
+        await callback.message.edit_text("📚 Выбери предмет:", reply_markup=subjects_menu())
+    else:
+        await callback.answer("❌ Подпишись сначала!", show_alert=True)
+
+
+# ---------- ПРЕДМЕТ ----------
+@dp.callback_query()
+async def subject(callback: types.CallbackQuery):
+
+    if callback.data in ["math","rus","geo","info","chem","soc","bio","phys","premium"]:
+
+        # 🎯 СТИКЕР
+        await bot.send_sticker(callback.from_user.id, STICKER_ID)
+
+        # 💳 ОПЛАТА
+        prices = [LabeledPrice(label="Ответы", amount=10000)]
+
+        await bot.send_invoice(
+            chat_id=callback.from_user.id,
+            title="Покупка ответов",
+            description=f"Предмет: {callback.data}",
+            payload=callback.data,
+            provider_token=PAY_TOKEN,
+            currency="RUB",
+            prices=prices
+        )
+
+
+# ---------- ОПЛАТА ----------
+@dp.pre_checkout_query()
+async def pre_checkout(pre_checkout_query: types.PreCheckoutQuery):
+    await bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
+
+
+# ---------- УСПЕШНАЯ ОПЛАТА ----------
+@dp.message(lambda message: message.successful_payment)
+async def success(message: types.Message):
+
+    subject = message.successful_payment.invoice_payload
+
+    # 📦 ВЫДАЧА
+    await message.answer(f"✅ Оплата прошла!\nВот ответы по {subject}:\nhttps://t.me/your_channel")
+
+    # 📊 ЛОГ
+    print(f"{message.from_user.id} купил {subject}")
+
+    # 👥 РЕФЕРАЛКА
+    async with aiosqlite.connect("db.sqlite") as db:
+        cursor = await db.execute(
+            "SELECT referrer FROM users WHERE user_id=?",
+            (message.from_user.id,)
+        )
+        ref = await cursor.fetchone()
+
+        if ref and ref[0]:
+            await db.execute(
+                "UPDATE users SET balance = balance + 10 WHERE user_id=?",
+                (ref[0],)
+            )
+            await db.commit()
+
+
+# ---------- РЕФЕРАЛКА ----------
+@dp.message(lambda m: m.text == "/ref")
+async def ref(message: types.Message):
+    link = f"https://t.me/ТВОЙ_БОТ?start={message.from_user.id}"
+    await message.answer(f"👥 Твоя ссылка:\n{link}")
+
+
+# ---------- ЗАПУСК ----------
+async def main():
+    await init_db()
+    print("Бот запущен 🚀")
+    await dp.start_polling(bot)
+
+
+if name == "__main__":
+    asyncio.run(main())
